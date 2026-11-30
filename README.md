@@ -42,23 +42,29 @@ Assistant.
    Home Assistant URL* (`http://127.0.0.1:8123`) and *Forward the remote caller
    IP* (on). Before finishing it checks the address and the token with the
    gateway and says which one is wrong.
-3. **Let Home Assistant see the real caller** instead of `127.0.0.1`: add to
-   `configuration.yaml` and restart.
+3. **The real caller.** The integration replays calls from `127.0.0.1` and
+   passes the caller's address in `X-Forwarded-For`, so IP bans and login
+   notifications see who really calls. It adds `127.0.0.1` and `::1` to Home
+   Assistant's trusted proxies by itself, at runtime: nothing to edit when
+   `use_x_forwarded_for` is already on (for example behind your own reverse
+   proxy).
+
+   When reverse proxy support is off, Home Assistant refuses that header. The
+   integration then replays calls without it, so they still work, all seen as
+   coming from `127.0.0.1`, and a repair (*Settings → Repairs*) tells you to add:
 
    ```yaml
    http:
      use_x_forwarded_for: true
      trusted_proxies:
        - 127.0.0.1
+       - ::1
    ```
 
-   This matters: without it every remote call appears to come from localhost,
-   which defeats IP bans and, **if you use the `trusted_networks` auth provider
-   with a range containing 127.0.0.1, would let remote callers log in without a
-   password.** If you cannot change the `http` configuration, untick *Forward
-   the remote caller IP* (Home Assistant answers `400` to forwarded requests it
-   is not configured for) and make sure `trusted_networks` does not cover
-   loopback.
+   One exception: if your `trusted_networks` login provider lets `127.0.0.1`
+   in without a password, the integration never drops the header, since every
+   remote caller would then be signed in. Calls are refused until the
+   configuration above is in place, and the repair says so.
 
 Then switch on the services you want in your panel, and follow the guides for
 [Google Assistant](https://hagw.link/docs/google-assistant) and

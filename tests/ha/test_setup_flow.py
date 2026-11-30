@@ -9,6 +9,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import entity_registry as er
 
+from custom_components.ha_gateway.const import VERSION
 from custom_components.ha_gateway.diagnostics import async_get_config_entry_diagnostics
 
 DOMAIN = "ha_gateway"
@@ -82,7 +83,7 @@ async def test_setup_checks_the_credentials_then_connects(hass: HomeAssistant, g
     # The tunnel comes up, the sensor follows, and the gateway sees this Home Assistant.
     await wait_until(hass, lambda: sensor_state(hass) == "on", "the connection sensor to turn on")
     agent = gateway.agent()
-    assert agent["connected"] and agent["agent_version"] == "0.2.0" and agent["ha_version"], agent
+    assert agent["connected"] and agent["agent_version"] == VERSION and agent["ha_version"], agent
 
     # Removing the integration takes the home off the line.
     assert await hass.config_entries.async_unload(entry.entry_id)

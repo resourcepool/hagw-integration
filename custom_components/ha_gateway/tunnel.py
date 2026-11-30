@@ -59,6 +59,11 @@ _DROPPED_REQUEST_HEADERS = _HOP_BY_HOP | {
 }
 _DROPPED_RESPONSE_HEADERS = _HOP_BY_HOP | {"content-length"}
 
+# Served without authentication by Home Assistant's frontend: a harmless page
+# to find out whether the local instance accepts our forwarding headers.
+_PROBE_PATH = "/manifest.json"
+_PROBE_CLIENT_IP = "192.0.2.1"  # TEST-NET-1, never a real caller
+
 
 class CannotConnect(Exception):
     """The gateway could not be reached at that address."""
@@ -120,17 +125,25 @@ class TunnelClient:
         local_url: str,
         session: aiohttp.ClientSession,
         forward_client_ip: bool = True,
+        forward_fallback: bool = True,
         agent_version: str = "",
         ha_version: str = "",
         request_timeout: float = 25,
         max_concurrency: int = 32,
         on_state: Callable[[bool], None] | None = None,
         on_token_rejected: Callable[[], None] | None = None,
+        on_forwarding_checked: Callable[[bool], None] | None = None,
     ) -> None:
         """Initialize.
 
         ``session`` must be created with ``auto_decompress=False`` so response
         bodies are relayed byte for byte, and should not keep cookies.
+
+        With ``forward_client_ip``, the caller's address is passed in
+        X-Forwarded-For. Before the first call the local instance is asked
+        whether it accepts that header; if it does not, calls are replayed
+        without it when ``forward_fallback`` allows, so they still work (all
+        from the local address). ``on_forwarding_checked`` gets the answer.
         """
         self._address = address
         self._token = token
@@ -138,6 +151,11 @@ class TunnelClient:
         self._local_url = local_url.rstrip("/")
         self._session = session
         self._forward_client_ip = forward_client_ip
+        self._forward_fallback = forward_fallback
+        # None until the local instance has been asked.
+        self._forwarding_accepted: bool | None = None
+        self._probe_lock = asyncio.Lock()
+        self._on_forwarding_checked = on_forwarding_checked
         self._hello = pb.Hello(agent_version=agent_version, ha_version=ha_version)
         self._timeout = aiohttp.ClientTimeout(total=request_timeout)
         self._semaphore = asyncio.Semaphore(max_concurrency)
@@ -228,6 +246,50 @@ class TunnelClient:
                     task.cancel()
                 await asyncio.gather(writer_task, *tasks, return_exceptions=True)
 
+    async def _forward_headers(self) -> bool:
+        """Whether to send the forwarding headers with the next call."""
+        if not self._forward_client_ip:
+            return False
+        if self._forwarding_accepted is None:
+            async with self._probe_lock:
+                if self._forwarding_accepted is None:
+                    accepted = await self._probe_forwarding()
+                    if accepted is None:
+                        # Could not tell (instance still starting): try with the headers.
+                        return True
+                    self._forwarding_accepted = accepted
+                    if accepted:
+                        _LOGGER.debug("Home Assistant accepts the caller's address from the tunnel")
+                    else:
+                        _LOGGER.warning(
+                            "Home Assistant refuses X-Forwarded-For from %s; %s",
+                            self._local_url,
+                            "replaying calls without the caller's address"
+                            if self._forward_fallback
+                            else "calls will fail until the http configuration trusts it",
+                        )
+                    if self._on_forwarding_checked:
+                        self._on_forwarding_checked(accepted)
+        return self._forwarding_accepted or not self._forward_fallback
+
+    async def _probe_forwarding(self) -> bool | None:
+        """Ask the local instance whether it accepts our forwarding headers.
+
+        Home Assistant answers 400 to any request carrying X-Forwarded-For from
+        a peer it does not trust as a proxy. None when it could not be reached.
+        """
+        try:
+            async with self._session.get(
+                URL(self._local_url + _PROBE_PATH, encoded=True),
+                headers={"X-Forwarded-For": _PROBE_CLIENT_IP, "X-Forwarded-Proto": "https"},
+                allow_redirects=False,
+                timeout=self._timeout,
+            ) as local:
+                await local.read()
+                return local.status != 400
+        except (aiohttp.ClientError, TimeoutError):
+            return None
+
     async def _replay(self, request: pb.HttpRequest) -> pb.HttpResponse:
         """Replay one request on the local instance. Never raises."""
         headers: CIMultiDict[str] = CIMultiDict()
@@ -236,7 +298,7 @@ class TunnelClient:
                 continue
             for value in header.values:
                 headers.add(header.name, value)
-        if self._forward_client_ip and request.remote_addr:
+        if request.remote_addr and await self._forward_headers():
             headers["X-Forwarded-For"] = request.remote_addr
             headers["X-Forwarded-Proto"] = request.scheme or "https"
             if request.host:

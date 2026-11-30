@@ -16,7 +16,7 @@
           "token": "Created in the gateway's manager, under Home connection. It is shown once there.",
           "use_tls": "Turn off only on a trusted network: without TLS the token travels in clear.",
           "local_url": "Where calls from the gateway are replayed. The default fits a standard installation.",
-          "forward_client_ip": "Lets Home Assistant see the real caller (IP bans, trusted networks). Needs use_x_forwarded_for and 127.0.0.1 in trusted_proxies in the http configuration."
+          "forward_client_ip": "Lets Home Assistant see the real caller (IP bans, login notifications). Works when use_x_forwarded_for is on in the http configuration: the integration trusts 127.0.0.1 itself. Otherwise calls still work, and a repair explains what to add."
         }
       },
       "reauth_confirm": {
@@ -40,7 +40,7 @@
           "token": "Created in the gateway's manager, under Home connection.",
           "use_tls": "Turn off only on a trusted network: without TLS the token travels in clear.",
           "local_url": "Where calls from the gateway are replayed.",
-          "forward_client_ip": "Needs use_x_forwarded_for and 127.0.0.1 in trusted_proxies in the http configuration."
+          "forward_client_ip": "Lets Home Assistant see the real caller (IP bans, login notifications). Works when use_x_forwarded_for is on in the http configuration: the integration trusts 127.0.0.1 itself. Otherwise calls still work, and a repair explains what to add."
         }
       }
     },
@@ -64,6 +64,16 @@
       "connection": {
         "name": "Gateway connection"
       }
+    }
+  },
+  "issues": {
+    "forwarding_refused": {
+      "title": "Home Assistant does not see who calls through the gateway",
+      "description": "Home Assistant refuses the caller's address that the gateway integration passes along (X-Forwarded-For), because reverse proxy support is off in its http configuration. Calls from the gateway still work, but they all appear to come from this machine (127.0.0.1): IP bans and login notifications cannot tell callers apart.\n\nTo fix it, add this to configuration.yaml (or add the two lines to your existing http section), then restart Home Assistant:\n\n```yaml\nhttp:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 127.0.0.1\n    - ::1\n```\n\nIf you already use a reverse proxy, keep its address in trusted_proxies."
+    },
+    "forwarding_refused_blocked": {
+      "title": "Calls from the gateway are refused",
+      "description": "Home Assistant refuses the caller's address that the gateway integration passes along (X-Forwarded-For), because reverse proxy support is off in its http configuration. The integration cannot replay calls without it: your trusted_networks login provider lets 127.0.0.1 in without a password, so every remote caller would be signed in.\n\nAdd this to configuration.yaml (or add the two lines to your existing http section), then restart Home Assistant:\n\n```yaml\nhttp:\n  use_x_forwarded_for: true\n  trusted_proxies:\n    - 127.0.0.1\n    - ::1\n```"
     }
   }
 }
